@@ -1,108 +1,65 @@
-# PESForge — architecture
+# PESForge Architecture (v2.0)
 
-Read this before changing anything. It describes the tree as it stands after the first
-hardening pass: the package the app lives in, the contracts that must survive a refactor,
-and the data layer the app and the CLIs share.
+PESForge v2.0 separates binary codec logic, persistent session state, and the desktop UI into clean layers with zero GUI toolkit dependencies inside the Python core.
 
-## What the app is
+## Directory Layout
 
-A desktop editor for Pro Evolution Soccer player databases. You point it at a CPK container
-or a folder; it identifies the release **from the bytes** (record size of the `Player`
-table: 312 = PES 2021 / SP Football Life, 188 = PES 2019, 180 = PES 2015), loads the roster,
-and edits abilities, BIO fields, skills, playing styles, positions and names. Ticking rows
-allows one batch change across them. Save writes with a whole-file backup first and a
-read-back check after.
+```
+pesforge/
+├── __init__.py
+├── __main__.py              # Launches Tauri binary or delegates to CLI
+├── data/
+│   ├── countries.json       # Nationality ID <-> name table
+│   └── pesdb_maps.json      # Vendor skill, playing style, and ability mappings
+├── core/
+│   ├── backups.py           # Region/whole-file backups, restore, pruning, change reports
+│   ├── bitfields.py         # Byte-slice LSB bit_get / bit_set codec
+│   ├── config.py            # JSON config (~/.config/pesforge/config.json) & recent DBs
+│   ├── cpk.py               # CRI CPK streaming seek-based reader & surgical writer
+│   ├── detect.py            # Byte-accurate format & install-root auto-detection
+│   ├── reference.py         # Attribute groups, 6-axis radar groups, tier bands, bio ranges
+│   ├── theme.py             # 4 palettes (amber, crimson, ice, pitch) x Dark/Light + WCAG contrast
+│   └── wesys.py             # Shared WESYS zlib payload pack/unpack for PES 2015–2019
+├── formats/
+│   ├── _classic.py          # Shared option-file base for PES 5 & PES 6
+│   ├── _common.py           # Shared player table helpers & PidIndexMixin (O(1) PID lookup)
+│   ├── maps.py              # Ability/skill/style lookup helpers backed by pesdb_maps.json
+│   ├── pes5.py              # KONAMI-WIN32PES5OPT codec + MD5 signature/block checksums
+│   ├── pes6.py              # KONAMI-WIN32PES6OPT codec + checksums
+│   ├── pes2015.py           # PES 2015 CPK tables (Players, Teams, Coaches, Assignments)
+│   ├── pes2019.py           # PES 2019 CPK tables
+│   └── pes2021.py           # PES 2021 / SP Football Life CPK + EDIT00000000 note check
+├── rpc/
+│   ├── __main__.py          # Entry point: python3 -m pesforge.rpc
+│   ├── server.py            # Newline-delimited JSON-RPC 2.0 server over stdin/stdout
+│   └── session.py           # Persistent EditorSession: undo/redo, filtering, bulk, save
+└── cli/
+    ├── main.py              # Unified CLI router (`pesforge-cli`)
+    ├── pes2015.py           # PES 2015 CLI commands
+    └── pes2021.py           # PES 2021 CLI commands
 
-Run it with `./bin/pesforge-gtk4`, `python3 editor_gtk.py`, or `dist/pesforge-gtk4` (the
-zipapp).
-
-## The app: `editor_gtk.py` + `pesforge_gtk/`
-
-`editor_gtk.py` is the entry point the launcher, the zipapp and the tests drive (they run it
-as a script). It is a shim: it puts the package on the path, re-exports the names that used
-to be defined there, and calls `pesforge_gtk.app.main()`. Everything else lives in
-`pesforge_gtk/`:
-
-| Module | Lines | Responsibility |
-|---|---|---|
-| `importing.py` | 276 | Identify a pick (CPK or folder) and the release behind it: the vintage table, the byte-based probes, candidate ranking, folder resolution, `--db`. No widgets. |
-| `styling.py` | 102 | `style.css` (next to it) rendered from the theme tokens via `importlib.resources`; the light/dark choice; one `CssProvider` reloaded in place. `TOK` is a dict updated in place, so importers always see the current palette. |
-| `widgets.py` | 195 | Small controls: fixed-width labels, accessible names, slim spins, eliding dropdowns, step/scroll behaviour, the Cairo ability bar, the widget-tree walker. |
-| `reference.py` | 144 | Shared vocabulary and derived numbers: ability groups, the OVR model through each vintage's labels, countries, bulk field lists, field ranges. |
-| `listpane.py` | 354 | The player list: `Row` model, `ColumnView` cells, the single-selection cursor, the tick set, filter/sort plumbing, the column width policy. |
-| `formpane.py` | 319 | The editor panes: player card, ability grid, BIO grid, chips and their filter. |
-| `batchbar.py` | 108 | The batch tray: one operation across the ticked rows, clamped and staged in memory. |
-| `editing.py` | 341 | Form ↔ record: loading a player, pending edits (`originals`/`dirty`), undo/redo, every field handler. |
-| `saving.py` | 168 | The write flow: per-copy read + apply, backup, patch, read-back, prune; revert; the modal alert and close guard. |
-| `layout.py` | 99 | The pane arrangement decision (`_size_panes`, the form-overflow probe, the rebuild hook). |
-| `window.py` | 485 | The shell: `__init__`, header, empty state, footer, settings menu, shortcuts, import/unload/load. Assembles `PesForgeGtk` from the mixins. |
-| `selftest.py` | 558 | The self-check modes — imported **only** when `PESFORGE_GTK_SELFTEST` is set (the window's `selftest` dispatcher imports it on demand). |
-| `app.py` | 86 | `main()` / `check()`: arguments, environment, `Gtk.Application`. |
-
-The window class is assembled once, in `window.py`:
-
-```python
-class PesForgeGtk(BatchBarMixin, EditingMixin, FormPaneMixin, LayoutMixin, ListPaneMixin,
-                  SavingMixin, Gtk.ApplicationWindow):
+desktop/
+├── src/                     # React 19 + TypeScript + Tailwind CSS v4 frontend
+│   ├── App.tsx              # Main studio layout, keyboard shortcuts, state sync
+│   ├── api.ts               # Tauri IPC wrapper over the Python JSON-RPC bridge
+│   ├── types.ts             # Shared TypeScript interfaces matching Session payloads
+│   └── components/          # Header, WelcomeHub, RosterPane, EditorPane, BatchBar,
+│                            # StatRadar, PitchMap, CommandPalette, CompareModal,
+│                            # BackupsModal, StatusFooter
+└── src-tauri/               # Tauri 2 + Rust shell
+    ├── tauri.conf.json      # Window defaults, bundle targets, bundled python/pesforge
+    └── src/
+        ├── main.rs          # Tauri setup, file dialogs, --db / PESFORGE_DB startup arg
+        └── sidecar.rs       # Spawns persistent `python3 -m pesforge.rpc` child process
 ```
 
-Each mixin is one responsibility above; they call each other through `self` as before. Two
-traps that cost real time in this split:
+## Runtime Data Flow
 
-* **A `do_*` vfunc must be defined on the class, not inherited from a mixin.** PyGObject
-  installs vfunc overrides from the class itself; a mixin copy is silently never called, and
-  the layout then freezes at whatever GTK allocated first (measured: a 46px list pane, no
-  arrangement at all). `do_size_allocate` is therefore in `window.py` and delegates to
-  `layout.LayoutMixin._size_panes`.
-* **Every `self.X` becomes `X(win)` when code moves out of the class** — the self-checks are
-  module functions now, and a missed rewrite is a `NameError` inside a GLib callback, which
-  prints to a console nobody reads and leaves the app hanging instead of failing. The
-  `PESFORGE_GTK_SELFTEST=empty` smoke (~15s) catches this class of breakage before the suite.
+1. **Tauri / Rust Shell (`desktop/src-tauri`):** Starts the native WebKitGTK window and spawns one persistent `python3 -m pesforge.rpc` background process over stdin/stdout pipes. Rust resolves `pesforge` either from the workspace (`PESFORGE_HOME` / dev tree) or from bundled app resources (`python/pesforge` in `.AppImage`/`.deb`/`.rpm` bundles).
+2. **React Studio UI (`desktop/src`):** Sends typed commands through Tauri's `rpc_call` command. Player lists use row virtualization (`@tanstack/react-virtual`) so 26,000+ players stay fluid without loading full record dicts upfront; only the active player fetches full attribute/bio/skill detail via `get_player`.
+3. **Python Session (`pesforge/rpc/session.py`):** Holds decoded `PlayerTable` bytes in memory, maintains O(1) PID lookup (`PidIndexMixin`), undo/redo stacks (with 750 ms text coalescing), staged multi-player edits, backups, and atomic writes back to `.cpk` payloads or option files.
 
-## Data layer (no toolkit in it)
+## Surgical Writes & Backups
 
-| Module | Lines | Responsibility |
-|---|---|---|
-| `cpk.py` | 240 | CRI CPK container: header `@UTF`, TOC lookup (`TOC ` magic + `@UTF`, or an obfuscated `@UTF` for the 2015-2017 vintages), the `Utf` parser/patcher, `set_row_int`. |
-| `pesdb.py` | 772 | PES 2021 / SP Football Life: the 312-byte record map, bit fields, WESYS pack/parse, the table classes, `patch_table` (write-into-slot or append+repoint), countries, the per-position OVR model. |
-| `pes2019.py` | 849 | PES 2019: 188-byte records, `Cpk2019`, per-stem table families, `DpFileList` mounting, per-file backup/restore. |
-| `pes2015.py` | 729 | PES 2015: 180-byte records, obfuscated TOC, its own patch path and backups. |
-| `pes2021.py` | 297 | Adapter that makes `pesdb` speak the shared panel vocabulary the 2019/2015 modules established. |
-| `pesdb_maps.py` | 91 | Vendor-derived ability/skill/style lists; `read_data` serves `data/*.json` from the tree *and* from inside the zipapp. |
-| `settings.py` | 222 | Config, env overrides, backups dir + prune, install discovery, EDIT-save detection. |
-| `theme.py` | 213 | Palettes and `tokens()` with contrast floors; contrast maths. |
-| `cli.py` | 524 | Headless PES 2021 verbs. |
-| `cli2015.py` | 672 | Headless PES 2015 verbs. |
-
-## Write-safety contract (do not weaken; changes need tests and a call-out)
-
-1. **Backup before every save.** Every vintage's `patch` copies the whole CPK into
-   `<state>/backups` with a timestamp plus a `.json` sidecar before any byte is written.
-   `prune_backups` keeps the newest `max_backups` (0 = keep everything).
-2. **Only intended bytes move.** `pesdb.patch_table` writes the re-packed table into its own
-   slot (padded, so no other file moves) or appends it 2 KiB-aligned and repoints only that
-   TOC row; `slots.json` remembers the largest slot ever seen.
-3. **Read-back verification.** After the patch, the app re-reads the table from disk and
-   checks the edited fields; only then does the save count as written.
-4. **A failed write leaves the original in place.** Copies are read and edits applied in
-   memory first; unwritable copies are skipped and reported; a failed save keeps the edits.
-5. **Release detection is by content** (`probe_database`), never by filename.
-6. **The game's own files are read-only in tests.** Every write test copies to a scratch
-   install; the selftests hash the source CPK before and after and fail if it moved.
-
-## Testing
-
-`bin/check` runs exactly what CI runs: the data layer, the CLIs and
-the app (through `PESFORGE_GTK_SELFTEST` subprocesses), plus synthetic-fixture tests
-that need no game data (`tests/fixtures.py` builds minimal faithful CPKs for all three CPK
-releases plus the classic option files (PES 5, PES 6), a table-less stub and a mislabeled
-file, and re-reads written containers with an
-independent parser). Details, the display trap and the selftest modes: `docs/testing.md`.
-
-## Build
-
-`bin/build-executable` stages the runtime modules, the `pesforge_gtk/` package (stylesheet
-included) and `data/`, then runs `python3 -m zipapp` with a `/usr/bin/python3` shebang →
-`dist/pesforge-gtk4`. A zipapp cannot `open()` its own files, which is why `pesdb_maps.read_data`
-serves `data/*.json` from the archive and `styling.css()` reads the stylesheet through
-`importlib.resources`.
+- **CPK databases (PES 2015, PES 2019, PES 2021 / SP Football Life):** Edits patch only modified table payloads inside existing CPK slot bounds rather than rebuilding multi-gigabyte archives. Whole-file backups are saved for small databases, while giant archives (`> 10 MiB`, such as `dt10.cpk` / `dt10_x64.cpk`) back up only the byte regions about to be overwritten, paired with a human-readable `.txt` change report.
+- **Classic Option Files (PES 5, PES 6):** Modified decrypted player records automatically recompute KONAMI block checksums and file signatures before writing, with pre-write backups stored cleanly alongside metadata.

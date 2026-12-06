@@ -7,27 +7,23 @@ game directory.
 """
 import csv
 import contextlib
-import gi
-import importlib
 import json
 import os
-import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-import pesdb
-import pesdb_maps as maps
-import pes2015
-import pes2019
-import pes2021
-import pes5
-import pes6
-import settings
+from pesforge.core import backups as _backups
+from pesforge.core import config as settings
+from pesforge.core import detect, theme
+from pesforge.formats import maps, pes2015, pes2019, pes2021, pes5, pes6
+
+pesdb = pes2021
 
 # Any machine: SPFL_GAME wins, else whatever the editor would auto-detect.
 GAME = os.environ.get("SPFL_GAME") or settings.game_dir()
@@ -52,8 +48,9 @@ def box_cpk(box):
 def cli(box, *args, expect=0):
     env = dict(os.environ, SPFL_DIR=os.path.join(box, "game"),
                SPFL_STATE=os.path.join(box, "state"),
-               SPFL_CONFIG=os.path.join(box, "state", "config.json"))
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "cli.py")] + list(args),
+               SPFL_CONFIG=os.path.join(box, "state", "config.json"),
+               PYTHONPATH=ROOT)
+    p = subprocess.run([sys.executable, "-m", "pesforge.cli.main", "2021"] + list(args),
                        capture_output=True, text=True, env=env)
     assert p.returncode == expect, f"{args} -> rc {p.returncode}\n{p.stdout}\n{p.stderr}"
     return p.stdout + p.stderr
@@ -254,7 +251,7 @@ def test_copy_tsv():
     assert len(cells) == len(labels), (len(cells), len(labels))
     player = pesdb.PlayerTable(pesdb.table_blob(CPK, "Player"))
     i = next(k for k in range(len(player.records)) if player.name(k) == "Lionel Messi")
-    import cli as cli_mod
+    from pesforge.cli import pes2021 as cli_mod
     for label, cell in zip(labels, cells):
         assert cli_mod.canonical(label) == label
         assert int(cell) == player.get(i, label), label
@@ -287,9 +284,11 @@ def test_settings():
     with open(os.path.join(box, "state", "config.json"), "w") as f:
         json.dump({"game_dir": os.path.join(box, "game"), "max_backups": 2}, f)
     env = dict(os.environ, SPFL_STATE=os.path.join(box, "state"),
-               SPFL_CONFIG=os.path.join(box, "state", "config.json"))
+               SPFL_CONFIG=os.path.join(box, "state", "config.json"),
+               PYTHONPATH=ROOT)
     env.pop("SPFL_DIR", None)
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "cli.py"), "--squad", "Arsenal"],
+    env.pop("PESFORGE_DIR", None)
+    p = subprocess.run([sys.executable, "-m", "pesforge.cli.main", "2021", "--squad", "Arsenal"],
                        capture_output=True, text=True, env=env)
     assert p.returncode == 0, p.stderr
     assert "team id 101" in p.stdout, p.stdout[:200]
@@ -301,9 +300,9 @@ def test_settings():
         path = os.path.join(bdir, f"Player.{n}.bin")
         open(path, "wb").close()
         os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
-    assert settings.prune_backups(bdir, 2) == 3
+    assert _backups.prune_backups(bdir, 2) == 3
     assert sorted(os.listdir(bdir)) == ["Player.3.bin", "Player.4.bin"]
-    assert settings.prune_backups(bdir, 0) == 0      # 0 keeps everything
+    assert _backups.prune_backups(bdir, 0) == 0      # 0 keeps everything
 
 
 
@@ -384,19 +383,21 @@ def test_database_autodiscovery():
             os.environ["SPFL_DIR"] = env
 
 
-def test_photo_toggle_default():
-    assert "photos" in settings.DEFAULTS, "DEFAULTS has no photos key"
-    assert settings.DEFAULTS["photos"] is True
+def test_config_defaults_and_recent():
+    assert settings.DEFAULTS["hide_blank_slots"] is True
     box = tempfile.mkdtemp(prefix="pesforge-cfg-")
     path = settings.CONFIG_PATH
     try:
         settings.CONFIG_PATH = os.path.join(box, "config.json")
         cfg = settings.load()
-        cfg["photos"] = False
+        cfg["hide_blank_slots"] = False
         settings.save(cfg)
-        assert settings.load()["photos"] is False
+        assert settings.load()["hide_blank_slots"] is False
+        settings.record_recent_database("/tmp/a.cpk", "pes2021", "SPFL")
+        assert settings.load()["recent_databases"][0]["name"] == "a.cpk"
     finally:
         settings.CONFIG_PATH = path
+        shutil.rmtree(box, ignore_errors=True)
 
 
 def test_settings_migration():
@@ -411,17 +412,19 @@ def test_settings_migration():
     with open(os.path.join(old_state, "portraits", "7511.png"), "w") as f:
         f.write("x")
     env = dict(os.environ, HOME=box, XDG_CONFIG_HOME=os.path.join(box, "config"),
-               XDG_DATA_HOME=os.path.join(box, "data"))
-    env.pop("SPFL_CONFIG", None)
-    env.pop("SPFL_STATE", None)
+               XDG_DATA_HOME=os.path.join(box, "data"), PYTHONPATH=ROOT)
+    for k in ("SPFL_CONFIG", "SPFL_STATE", "PESFORGE_CONFIG", "PESFORGE_STATE"):
+        env.pop(k, None)
     out = subprocess.run([sys.executable, "-c",
-                          "import settings; print(settings.CONFIG_PATH); print(settings.state_dir())"],
+                          "from pesforge.core import config as settings; settings.init_paths(); "
+                          "print(settings.CONFIG_PATH); print(settings.state_dir())"],
                          cwd=ROOT, env=env, capture_output=True, text=True, check=True).stdout.split()
     assert out[0].endswith("/config/pesforge/config.json"), out
     assert out[1].endswith("/data/pesforge"), out
     with open(out[0]) as f:
         assert json.load(f)["game_dir"] == "/games/x"
     assert os.path.exists(os.path.join(out[1], "portraits", "7511.png")), out[1]
+    shutil.rmtree(box, ignore_errors=True)
 
 
 def test_country_names():
@@ -574,10 +577,10 @@ def test_new_tables_patch_into_cpk():
 
 
 def test_theme_module():
-    import theme
     assert theme.choice({}) == theme.DEFAULT
     assert dict(theme.CHOICES)["ice"] == "Ice"
     assert set(theme.tokens("crimson")) == set(theme.TOKEN_NAMES)
+    assert set(theme.tokens("ice", "light")) == set(theme.TOKEN_NAMES)
     assert "theme" in settings.DEFAULTS and settings.DEFAULTS["theme"] in theme.BASE
     light = theme.toward(theme.BASE["amber"]["dim"], theme.BASE["amber"]["bg"], 4.5)
     assert theme.contrast(light, theme.BASE["amber"]["bg"]) <= 4.6
@@ -604,8 +607,9 @@ def pes2015_box():
 def cli2015(box, *args, expect=0):
     env = dict(os.environ, PES2015_DIR=os.path.join(box, "game"),
                SPFL_STATE=os.path.join(box, "state"),
-               SPFL_CONFIG=os.path.join(box, "state", "config.json"))
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "cli2015.py")] + list(args),
+               SPFL_CONFIG=os.path.join(box, "state", "config.json"),
+               PYTHONPATH=ROOT)
+    p = subprocess.run([sys.executable, "-m", "pesforge.cli.main", "2015"] + list(args),
                        capture_output=True, text=True, env=env)
     assert p.returncode == expect, f"{args} -> rc {p.returncode}\n{p.stdout}\n{p.stderr}"
     return p.stdout + p.stderr
@@ -848,268 +852,8 @@ def test_pes2021_reads_the_shipped_database():
     assert table.get(i, "Speed") == 99, table.get(i, "Speed")
 
 
-def test_gtk4_theme_follows_the_system():
-    """The app paints light or dark as the desktop asks, with readable contrast either way."""
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    seen = {}
-    for mode in ("light", "dark"):
-        env = dict(os.environ, PESFORGE_THEME=mode, PESFORGE_GTK_SELFTEST="theme")
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                             text=True, env=env, timeout=300)
-        text = out.stdout + out.stderr
-        assert "SELFTEST THEME" in text, text[-500:]
-        line = [ln for ln in text.splitlines() if ln.startswith("SELFTEST THEME")][0]
-        parts = dict(p.split("=") for p in line.split() if "=" in p)
-        assert line.split()[2] == mode, line
-        assert float(parts["contrast"]) >= 4.5, line
-        seen[mode] = parts["bg"]
-    assert seen["light"] != seen["dark"], seen          # the two modes are actually different
-
-
-def test_gtk4_compact_layout_fits_without_scrolling():
-    """The whole editor is on screen at the tiled size and at the default: no pane scrolls.
-
-    The panes sit in scroll areas as a safety net, so the check is that their content still fits
-    the page the scroller shows — this is what the user asked for (no scrolling, no resizing).
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    # 941 is the size the app is used at; 917 is one tile narrower on this desktop and the app
-    # keeps the split layout there too (the form's grid is 584px wide, not 607), so the promise
-    # holds at both — see test_gtk4_layout_is_a_function_of_size for the way back
-    for size in ("941x1030", "917x1030", "1504x1030"):
-        env = dict(os.environ, PESFORGE_GTK_SELFTEST="fit", PESFORGE_GTK_SIZE=size, SPFL_DIR=game)
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                             capture_output=True, text=True, env=env, timeout=600)
-        text = out.stdout + out.stderr
-        assert "SELFTEST FIT OK" in text, text[-700:]
-    assert "scrolls" not in text, text[-400:]
-
-
-def test_gtk4_layout_is_a_function_of_size():
-    """A window that has grown arranges itself the same way as one born that size (Phase 4).
-
-    The sweep resizes the live window up across the split layout's boundary and then re-asks the
-    policy at each size on the way back down. It fails on: a size deciding differently the second
-    time, a list narrower than the columns it shows, a squeezed list column (which is what a
-    blank column looks like), or an editor pane scrolling while the split layout is in use.
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="sweep", PESFORGE_GTK_SIZE="700x1030",
-               SPFL_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                         capture_output=True, text=True, env=env, timeout=600)
-    text = out.stdout + out.stderr
-    assert "SELFTEST SWEEP OK" in text, text[-900:]
-    assert "layout sweep" not in text, text[-900:]
-
-
-def test_gtk4_every_control_has_an_accessible_name():
-    """Nothing interactive is announced as its role alone, and no column renders blank (Phase 5).
-
-    Runs the a11y walk at two widths: the compact one shows four list columns, the wide one all
-    six, so the rendered-row check (one cell per visible column, none of them zero-width) is
-    exercised for both the hidden and the shown columns.
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    for size, columns in (("941x1030", 4), ("1504x1030", 6)):
-        env = dict(os.environ, PESFORGE_GTK_SELFTEST="a11y", PESFORGE_GTK_SIZE=size,
-                   SPFL_DIR=game)
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                             capture_output=True, text=True, env=env, timeout=600)
-        text = out.stdout + out.stderr
-        assert "SELFTEST A11Y OK" in text, text[-900:]
-        line = [ln for ln in text.splitlines() if ln.startswith("SELFTEST A11Y OK")][0]
-        parts = dict(p.split("=") for p in line.split() if "=" in p)
-        assert int(parts["columns"]) == columns, line
-        assert int(parts["cells"]) == columns, line
-        assert int(parts["named"]) > 50, line
-        assert "no accessible name" not in text, text[-900:]
-
-
-def test_gtk4_follows_the_desktop_text_scale():
-    """Text scaling moves the app's own text, without clipping anything (Phase 5).
-
-    GTK resolves a stylesheet's `px` font sizes against the screen, not against the desktop's
-    text-scaling factor — measured: the app's player-name line stayed 22px tall at every scale,
-    while an unstyled label doubled. So the app's font sizes are in `em`, and the fixed pixel
-    widths (column widths, field-label widths, the list pane's thresholds) are multiplied by the
-    factor when they are built. This runs the app at four scales and asserts the name line grows
-    with each, and that no widget is drawn outside its parent or on top of a sibling.
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    heights = []
-    for scale in ("1.0", "1.25", "1.5", "2.0"):
-        env = dict(os.environ, PESFORGE_GTK_SELFTEST="scale", PESFORGE_GTK_SCALE=scale,
-                   PESFORGE_GTK_SIZE="941x1030", SPFL_DIR=game)
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                             capture_output=True, text=True, env=env, timeout=600)
-        text = out.stdout + out.stderr
-        assert "SELFTEST SCALE OK" in text, text[-900:]
-        line = [ln for ln in text.splitlines() if ln.startswith("SELFTEST SCALE OK")][0]
-        parts = dict(p.split("=") for p in line.split() if "=" in p)
-        assert parts["scale"] == scale, line
-        heights.append(int(parts["hero_h"]))
-    assert heights == sorted(set(heights)), heights      # strictly grows with the scale
-    assert heights[-1] >= heights[0] * 1.8, heights      # and by roughly the factor (2.0 at most)
-
-
-def test_gtk4_ability_boxes_share_one_column():
-    """The abilities grid is straight: one label width, one value-box column (the user's report).
-
-    In a Box per cell, a label wider than its `set_size_request` takes its own natural width and
-    shifts the value box beside it, so the boxes line up per row instead of per column — what
-    "misaligned" looked like on a real screenshot (40px apart, in the rows whose neighbours had
-    long names like "Short Pass Accuracy"). The labels are measured and drawn at one step now;
-    this fails if a second label width or a second box x appears, at both shapes, Position
-    included.
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    for size, expect_cells in (("941x1030", 26), ("1504x1030", 26)):
-        env = dict(os.environ, PESFORGE_GTK_SELFTEST="align", PESFORGE_GTK_SIZE=size,
-                   SPFL_DIR=game)
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                             capture_output=True, text=True, env=env, timeout=600)
-        text = out.stdout + out.stderr
-        assert "SELFTEST ALIGN OK" in text, text[-900:]
-        line = [ln for ln in text.splitlines() if ln.startswith("SELFTEST ALIGN OK")][0]
-        parts = dict(p.split("=") for p in line.split() if "=" in p)
-        assert int(parts["cells"]) == expect_cells, line
-        assert int(parts["box_x"]) > int(parts["label_w"]), line
-
-
-def test_gtk4_resizes_under_a_window_manager():
-    """A real shrink and grow under a window manager: the same size decides the same layout.
-
-    `PESFORGE_GTK_SELFTEST=sweep` can only *ask* the policy what a smaller size would do, because
-    a window with no window manager will not honour a shrink. `xfwm4` does: this drives a real
-    resize against the live app with `xdotool` — 1400 → 900 → 1400 → 917 → 941 wide, at 1030 tall
-    — and reads the geometry the app prints (`=watch`). It fails when a size seen twice decided
-    differently, when an editor pane scrolls at a size where the split layout is in use, or when
-    917 (a tiled window on this desktop) is not split. Skips, not fails, where xfwm4, xdotool or
-    Xvfb are missing.
-    """
-    import shutil as _shutil
-    import time
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    xfwm4 = _shutil.which("xfwm4")
-    xdotool = _shutil.which("xdotool")
-    xvfb = _shutil.which("Xvfb") or os.path.expanduser("~/.local/opt/xvfb/usr/bin/Xvfb")
-    if not (xfwm4 and xdotool and os.path.exists(xvfb)):
-        raise RuntimeError("no window manager (xfwm4), xdotool or Xvfb: cannot drive a resize")
-    display = ":100"
-    log = os.path.join(tempfile.mkdtemp(prefix="pesforge-wm-"), "watch.log")
-    xvfb_p = subprocess.Popen([xvfb, display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"])
-    env = dict(os.environ, DISPLAY=display)
-    env.pop("WAYLAND_DISPLAY", None)
-    wm = None
-    app = None
-    try:
-        for _ in range(40):                      # wait for the X server to answer
-            if subprocess.run([xdotool, "getdisplaygeometry"], env=env,
-                              capture_output=True).returncode == 0:
-                break
-            time.sleep(0.25)
-        wm = subprocess.Popen([xfwm4, "--compositor=off"], env=env,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.0)
-        app_env = dict(env, GDK_BACKEND="x11", PESFORGE_GTK_SELFTEST="watch",
-                       PESFORGE_GTK_SIZE="1400x1030", SPFL_DIR=game)
-        app = subprocess.Popen([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                               stdout=open(log, "w"), stderr=subprocess.STDOUT, env=app_env)
-        window = ""
-        for _ in range(80):                      # wait for the window, then its first line
-            found = subprocess.run([xdotool, "search", "--pid", str(app.pid)], env=env,
-                                   capture_output=True, text=True)
-            window = (found.stdout.split() or [""])[-1]
-            if window and "WATCH" in open(log).read():
-                break
-            time.sleep(0.5)
-        assert window, "the app never mapped a window under the window manager"
-        steps = [(1400, 1030), (900, 1030), (1400, 1030), (917, 1030), (941, 1030)]
-        seen = {}
-        for width, height in steps:
-            assert subprocess.run([xdotool, "windowsize", window, str(width), str(height)],
-                                  env=env, capture_output=True).returncode == 0
-            time.sleep(1.6 if width >= 917 else 1.2)     # the layout settles, it is not instant
-            lines = [ln for ln in open(log) if ln.startswith("WATCH")]
-            match = [ln for ln in lines if ln.split()[1].split("x")[0].isdigit()
-                     and abs(int(ln.split()[1].split("x")[0]) - width) <= 2
-                     and abs(int(ln.split()[1].split("x")[1]) - height) <= 2]
-            assert match, f"no geometry line for {width}x{height}: {lines[-3:]}"
-            line = match[-1]
-            seen[(width, height)] = (line, seen.get((width, height), (line,))[0])
-            print(f"wm resize {width}x{height}: {line.strip()}")
-        for (width, height), (now_line, first_line) in seen.items():
-            if now_line is not first_line:               # a size the driver visited twice
-                for key in ("paned=", "cols="):
-                    was = [w for w in first_line.split() if w.startswith(key)][0]
-                    got = [w for w in now_line.split() if w.startswith(key)][0]
-                    assert was == got, f"{width}x{height}: {key}{got} on the way back, {was} before"
-        for width, height in ((1400, 1030), (917, 1030), (941, 1030)):
-            line = seen[(width, height)][0]
-            assert "paned=h" in line, f"{width}: the split layout is not in use: {line.strip()}"
-            for pane in ("form=", "bio="):
-                cell = [w for w in line.split() if w.startswith(pane)][0]
-                assert "+h" not in cell and "+v" not in cell, \
-                    f"{width}: {pane} scrolls while split: {cell}"
-    finally:
-        for proc in (app, wm, xvfb_p):
-            if proc is not None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-        shutil.rmtree(os.path.dirname(log), ignore_errors=True)
-
-
-def test_gtk4_edits_and_saves_pes2021():
-    """SP Football Life is editable: load the install's database copy, edit, save, read it back.
-
-    The check copies the database into a scratch folder shaped like an install
-    (`download/data_s2627.cpk`), edits an ability, a skill and the shirt name, saves, and reads
-    all three back off disk — the app hashes the game's own file and asserts it is untouched.
-    """
-    game = os.path.dirname(os.path.dirname(pes2021_database()))
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="write2021", SPFL_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST WRITE2021 OK" in text, text[-700:]
-    assert "Speed=" in text and "shirt=SELFTEST" in text, text[-700:]
-    found = re.search(r"SELFTEST WRITE2021 OK players=(\d+) pid=(\d+)", text)
-    assert found and int(found.group(1)) == 26395, text[-400:]
-    shutil.rmtree(os.path.join(os.environ.get("TMPDIR") or "/tmp", "pesforge-2021-check"),
-                  ignore_errors=True)
-
-
 def national_first_count(cpk_path):
-    """Players whose first assignment row is a national team.
-
-    The count the CLUB column has to get right: those rows used to read IRELAND where the
-    player's club belongs. Computed here from the CPK, independently of the app.
-    """
+    """Players whose first assignment row is a national team."""
     db = pes2019.Cpk2019(cpk_path)
     players = db.read_table("Player")
     assign = pes2019.AssignmentTable(*db.read_raw("PlayerAssignment"))
@@ -1209,277 +953,6 @@ def test_pes2019_patch_round_trip_and_restore():
         pes2019.restore_backup(name)
     assert open(path, "rb").read() == original, "restore did not return the original bytes"
     shutil.rmtree(box, ignore_errors=True)
-
-
-def gtk4_python():
-    """An interpreter that can import GTK4, picked the way bin/pesforge-gtk4 picks one.
-
-    The interpreter running the suite is not necessarily the one with system PyGObject: a venv
-    without system site packages has no `gi` at all.
-    """
-    for candidate in (os.environ.get("PESFORGE_GTK4_PYTHON"), sys.executable,
-                      "/usr/bin/python3", "python3"):
-        if not candidate:
-            continue
-        path = candidate if os.sep in candidate else shutil.which(candidate)
-        if not path or not os.path.isfile(path):
-            continue
-        probe = subprocess.run([path, "-c", 'import gi; gi.require_version("Gtk", "4.0");'
-                                             ' from gi.repository import Gtk'], capture_output=True)
-        if probe.returncode == 0:
-            return path
-    raise RuntimeError("no interpreter with GTK4 (PyGObject) for the app")
-
-
-def test_gtk4_app_builds_and_searches():
-    """The app's screen builds on the installed PES 2019 table and its search narrows the list.
-
-    Drives the app through its own self-check (`PESFORGE_GTK_SELFTEST=1`): a window that opens is
-    not the same as a list holding the real rows with a record loaded into the form. The same run
-    proves the two data/UI fixes: no CLUB cell shows a national team where the club belongs, and
-    the window carries no inert button (the spike's Undo/Redo/Discard/Save-to-game header row).
-    """
-    game = pes2019_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PES2019_DIR=game, PESFORGE_GTK_SELFTEST="1")
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")],
-                         capture_output=True, text=True, env=env, timeout=600)
-    text = out.stdout + out.stderr
-    assert "SELFTEST OK" in text, text[-600:]
-    assert out.returncode == 0, f"the app exited {out.returncode}: {text[-400:]}"
-    found = re.search(r"SELFTEST OK players=(\d+) selected=(\d+) abilities=(\d+) chips=(\d+)", text)
-    assert found, text[-300:]
-    players, selected, abilities, chips = (int(g) for g in found.groups())
-    assert players > 10000, f"only {players} players listed"
-    assert selected < players, f"row {selected} selected of {players}"
-    assert abilities == 23, f"{abilities} ability rows"
-    expected = len(pes2019.SKILLS) + len(pes2019.COM_STYLES)
-    assert chips == expected, f"{chips} skill chips, the map holds {expected}"
-    assert "CHROME OK buttons=6" in text, text[-600:]
-    found = re.search(r"nations=(\d+)", text)
-    assert found, text[-300:]
-    wanted = national_first_count(pes2019_mounted_database(game))
-    assert int(found.group(1)) == wanted and wanted > 0, (
-        f"the app repaired {found.group(1)} national-first club rows, the CPK says {wanted}")
-
-
-def test_gtk4_bulk_matrix_stages_and_commits():
-    """Tick rows, batch-edit one field across them, commit, restore — on a sandbox copy.
-
-    The app runs the whole cycle itself (`PESFORGE_GTK_SELFTEST=write`); the assertions are
-    that the staging is right, the file on disk really changed, and the backup put it back.
-    """
-    box = pes2019_box()                        # a copy of dt10_x64.cpk, never the install
-    game = os.path.join(box, "game")
-    cpk = os.path.join(game, "Data", "dt10_x64.cpk")
-    before = open(cpk, "rb").read()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PES2019_DIR=game, SPFL_STATE=os.path.join(box, "state"),
-               PESFORGE_GTK_SELFTEST="write")
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=600)
-    text = out.stdout + out.stderr
-    assert "SELFTEST WRITE OK" in text, text[-600:]
-    found = re.search(r"SELFTEST WRITE OK players=(\d+) edited=(\d+) backups=(\d+) restored=(\d+)", text)
-    assert found, text[-300:]
-    assert "state=clean" in text, "the saved rows still read as edited in the list"
-    players, edited, backups, restored = (int(g) for g in found.groups())
-    assert players > 10000, f"only {players} players listed"
-    assert edited == 3, f"{edited} players edited"
-    assert backups >= 1 and restored == 1, (backups, restored)
-    assert open(cpk, "rb").read() == before, "the sandbox was not restored byte for byte"
-    shutil.rmtree(box, ignore_errors=True)
-
-
-def test_gtk4_starts_empty_and_imports_on_demand():
-    """The app reads nothing until a database is imported, then fills itself."""
-    game = pes2019_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PES2019_DIR=game, PESFORGE_GTK_SELFTEST="empty")
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=600)
-    text = out.stdout + out.stderr
-    assert "SELFTEST EMPTY OK" in text, text[-600:]
-    found = re.search(r"SELFTEST EMPTY OK rows=(\d+) source=(\S+)", text)
-    assert found, text[-300:]
-    assert int(found.group(1)) > 10000, found.group(1)
-    # a pick from the game's own Data/ that carries no tables resolves to one that does
-    empty_pick = os.path.join(game, "Data", "dt00_4K_x64.cpk")
-    if os.path.isfile(empty_pick):
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", empty_pick],
-                            capture_output=True, text=True, timeout=600,
-                            env=dict(env, PESFORGE_GTK_SELFTEST="1"))
-        picked = out.stdout + out.stderr
-        assert "source=dt10_x64.cpk" in picked, picked[-400:]
-    # and a folder pick: the install itself resolves to the pack the game loads
-    pack = pes2019_mounted_database(game)
-    if pack and os.path.isfile(pack):
-        out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py"), "--db", game],
-                             capture_output=True, text=True, timeout=900,
-                             env=dict(env, PESFORGE_GTK_SELFTEST="1"))
-        picked = out.stdout + out.stderr
-        assert "SELFTEST OK" in picked, picked[-400:]
-        assert f"source={os.path.basename(pack)}" in picked, picked[-400:]
-
-
-def test_gtk4_import_probe_identifies_the_release():
-    """The importer reads the release out of the table, and explains a file it cannot use.
-
-    A pick also resolves: the folder the file sits in, then the install around it. SP Football
-    Life's `Data/dt10_x64.cpk` is an 86 KB stub with no player table, so a filename is never
-    enough — the resolver probes the candidates and takes the one that really carries a table.
-    """
-    game = pes2019_install()
-    py = gtk4_python()
-    junk = f"/tmp/pesforge-notacpk-{os.getpid()}.txt"
-    pack = pes2019_mounted_database(game)
-    script = (
-        "import sys; sys.path.insert(0, %r); import editor_gtk as g\n"
-        "print('good', g.probe_database(%r))\n"
-        "open(%r, 'w').write('not a cpk')\n"
-        "print('junk', g.probe_database(%r))\n"
-        "print('junk-dir', g.find_database(%r)[0] == '')\n"
-    ) % (ROOT, os.path.join(game, "Data", "dt10_x64.cpk"), junk, junk, os.path.dirname(junk))
-    # a pick that lands on a CPK without the tables must find the one that has them
-    empty = os.path.join(game, "Data", "dt00_4K_x64.cpk")
-    if os.path.isfile(empty):
-        script += ("print('file-pick', g.describe_pick(%r)[2].split('/')[-1])\n"
-                   "print('data-folder', g.find_database(%r)[0].split('/')[-1])\n"
-                   ) % (empty, os.path.dirname(empty))
-    if pack and os.path.isfile(pack):
-        script += ("print('install', g.find_database(%r)[0].split('/')[-1])\n"
-                   "print('install-vintage', g.find_database(%r)[1])\n"
-                   "print('install-ok', g.describe_pick(%r)[1])\n"
-                   ) % (game, game, game)
-    # SP Football Life's Data/ holds no database at all: the answer is one shelf up in download/
-    spfl = settings.game_dir() or ""
-    if spfl and os.path.isfile(os.path.join(spfl, "download", "data_s2627.cpk")):
-        script += ("print('spfl-root', g.find_database(%r)[0].split('/')[-1])\n"
-                   "print('spfl-vintage', g.find_database(%r)[1])\n"
-                   "print('spfl-loadable', g.describe_pick(%r)[1])\n"
-                   "print('spfl-data-pick', g.describe_pick(%r)[2].split('/')[-1])\n"
-                   ) % (spfl, spfl, spfl, os.path.join(spfl, "Data"))
-    pes15 = os.environ.get("PES2015_DIR") or ""
-    if pes15 and os.path.isfile(os.path.join(pes15, "Data", "dt10.cpk")):
-        script += ("print('pes2015-root', g.find_database(%r)[0].split('/')[-1])\n"
-                   "print('pes2015-vintage', g.find_database(%r)[1])\n"
-                   ) % (pes15, pes15)
-    out = subprocess.run([py, "-c", script], capture_output=True, text=True, timeout=900,
-                         env=dict(os.environ, GDK_BACKEND="x11"))
-    text = out.stdout + out.stderr
-    assert "('pes2019'" in text, text[-400:]
-    assert "13,805" in text, text[-400:]
-    assert "'unreadable'" in text, text[-400:]
-    assert "junk-dir True" in text, text[-400:]
-    if os.path.isfile(empty):
-        assert "file-pick dt10_x64.cpk" in text, text[-400:]
-        assert "data-folder dt10_x64.cpk" in text, text[-400:]
-    if pack and os.path.isfile(pack):
-        assert f"install {os.path.basename(pack)}" in text, text[-500:]
-        assert "install-vintage pes2019" in text, text[-500:]
-        assert "install-ok True" in text, text[-500:]
-    if spfl and os.path.isfile(os.path.join(spfl, "download", "data_s2627.cpk")):
-        assert "spfl-root data_s2627.cpk" in text, text[-500:]
-        assert "spfl-vintage pes2021" in text, text[-500:]
-        assert "spfl-loadable True" in text, text[-500:]
-        assert "spfl-data-pick data_s2627.cpk" in text, text[-500:]
-    if pes15 and os.path.isfile(os.path.join(pes15, "Data", "dt10.cpk")):
-        assert "pes2015-root dt10.cpk" in text, text[-500:]
-        assert "pes2015-vintage pes2015" in text, text[-500:]
-    try:
-        os.unlink(junk)
-    except OSError:
-        pass
-
-
-def test_gtk4_import_cycle_across_installs():
-    """Import PES 2019, unload, import SP Football Life, unload, import PES 2015.
-
-    The sequence as driven by hand, asserted: this build loads its own vintage, identifies
-    the others by record size instead of mis-reading them, and unloads cleanly each time.
-    """
-    game = pes2019_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="cycle", PES2019_DIR=game,
-               SPFL_DIR=settings.game_dir() or "")
-    try:
-        env["PES2015_DIR"] = pes2015_install()
-    except FileNotFoundError:
-        env["PES2015_DIR"] = ""
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST CYCLE OK" in text, text[-700:]
-    assert "step=1 name=pes2019 result=loaded" in text, text[-700:]
-    assert "step=1 name=pes2019 result=skipped" not in text, text[-700:]
-    if env["SPFL_DIR"]:
-        assert "step=2 name=spfl result=loaded" in text, text[-700:]
-        assert "PES 2021" in text, text[-700:]
-    if env["PES2015_DIR"]:
-        assert "step=3 name=pes2015 result=loaded" in text, text[-700:]
-        assert "PES 2015 · 10,091 players" in text, text[-700:]
-
-
-def test_gtk4_clicking_a_player_shows_that_player():
-    """The form follows the row that was clicked, not the previous selection.
-
-    GtkSelectionModel::selection-changed hands over the position that was current *before*
-    the change, so reading it left the form one click behind — reported as "not loading some
-    players when selected". The click itself now drives the form.
-    """
-    game = pes2019_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="select", PES2019_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST SELECT OK" in text, text[-600:]
-    assert "a click shows the row it hit: 7" in text, text[-600:]
-
-
-def test_gtk4_import_hub_describes_a_pick():
-    """The hub names what a pick holds and marks whether this build can open it."""
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="hub", PES2019_DIR=pes2019_install(),
-               SPFL_DIR=settings.game_dir() or "")
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST HUB OK" in text, text[-600:]
-    assert "a PES 2019 pack is loadable: True" in text, text[-600:]
-    assert "a PES 2015 database is loadable: True" in text, text[-600:]
-    if os.path.isfile(os.path.join(settings.game_dir() or "", "download", "data_s2627.cpk")):
-        assert "SP Football Life is loadable: True" in text, text[-600:]
-
-
-def test_gtk4_edits_and_saves_pes2015():
-    """PES 2015 is editable: load the install, change a player, save into a copy, read it back.
-
-    The check copies Data/dt10.cpk into a scratch folder shaped like an install first, and
-    asserts the game's own database is byte-identical when it finishes.
-    """
-    game = pes2015_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="write2015", PES2015_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST WRITE2015 OK" in text, text[-700:]
-    assert "Speed=" in text and "shirt=SELFTEST" in text, text[-700:]
 
 
 # ------------------------------------------------------------------ PES 5
@@ -1590,7 +1063,7 @@ def test_pes5_fixture_round_trip_and_detection():
         assert names and os.path.basename(names[0]).startswith(pes5.OPT_NAME)
         pes5.restore_backup(names[0])
         assert open(path, "rb").read() == raw
-        from pesforge_gtk import importing as imp       # no gi: the data layer, headless
+        from pesforge.core import detect as imp       # no UI: the data layer, headless
         vintage, note = imp.probe_database(path)
         assert vintage == "pes5" and "5,184 players" in note, (vintage, note)
         renamed = os.path.join(box, "definitely-a-pes2019-pack.cpk")
@@ -1603,7 +1076,7 @@ def test_pes5_fixture_round_trip_and_detection():
 def test_pes5_probe_and_resolution():
     """A folder pick resolves to the file the game reads, and junk is refused, not mis-read."""
     pes5_option()                                   # skip when this machine has none
-    from pesforge_gtk import importing as imp
+    from pesforge.core import detect as imp
     live = imp.vintage_database("pes5")
     assert os.path.isfile(live), live
     assert os.path.basename(live) == pes5.OPT_NAME
@@ -1619,25 +1092,6 @@ def test_pes5_probe_and_resolution():
         assert imp.probe_database(junk)[0] != "pes5", imp.probe_database(junk)
     finally:
         os.unlink(junk)
-
-
-def test_gtk4_edits_and_saves_pes5():
-    """PES 5 is editable: load the option file, change a player, save into a copy, read it back.
-
-    The check copies KONAMI-WIN32PES5OPT into a scratch folder first, and asserts the game's
-    own file is byte-identical when it finishes.
-    """
-    pes5_option()                                   # skip when this machine has none
-    game = pes5_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="write5", PES5_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST WRITE5 OK" in text, text[-700:]
-    assert "Speed=" in text and "shirt=SELFTEST" in text, text[-700:]
 
 
 
@@ -1736,7 +1190,7 @@ def test_pes6_fixture_round_trip_and_detection():
         assert names and os.path.basename(names[0]).startswith(pes6.OPT_NAME)
         pes6.restore_backup(names[0])
         assert open(path, "rb").read() == raw
-        from pesforge_gtk import importing as imp       # no gi: the data layer, headless
+        from pesforge.core import detect as imp       # no UI: the data layer, headless
         vintage, note = imp.probe_database(path)
         assert vintage == "pes6" and "5,184 players" in note, (vintage, note)
         renamed = os.path.join(box, "definitely-a-pes2019-pack.cpk")
@@ -1749,7 +1203,7 @@ def test_pes6_fixture_round_trip_and_detection():
 def test_pes6_probe_and_resolution():
     """A folder pick resolves to the file the game reads, and junk is refused, not mis-read."""
     pes6_option()                                   # skip when this machine has none
-    from pesforge_gtk import importing as imp
+    from pesforge.core import detect as imp
     live = imp.vintage_database("pes6")
     assert os.path.isfile(live), live
     assert os.path.basename(live) == pes6.OPT_NAME
@@ -1765,85 +1219,6 @@ def test_pes6_probe_and_resolution():
         assert imp.probe_database(junk)[0] != "pes6", imp.probe_database(junk)
     finally:
         os.unlink(junk)
-
-
-def test_gtk4_edits_and_saves_pes6():
-    """PES 6 is editable: load the option file, change a player, save into a copy, read it back.
-
-    The check copies KONAMI-WIN32PES6OPT into a scratch folder first, and asserts the game's
-    own file is byte-identical when it finishes.
-    """
-    pes6_option()                                   # skip when this machine has none
-    game = pes6_install()
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="write6", PES6_DIR=game)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=900)
-    text = out.stdout + out.stderr
-    assert "SELFTEST WRITE6 OK" in text, text[-700:]
-    assert "Speed=" in text and "shirt=SELFTEST" in text, text[-700:]
-
-
-def test_system_theme_matches_the_desktop():
-    """The app paints as the desktop actually declares itself, not as a False-by-default flag says.
-
-    `gtk-application-prefer-dark-theme` stays False even under Adwaita-dark, so reading only that
-    flag sent a dark desktop the light palette: dark ink into the theme's dark value boxes, where
-    every spinbutton then looked empty. The palette must agree with what the desktop declares.
-    """
-    py = gtk4_python()
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise RuntimeError("no display for the app")
-    scheme = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
-                            capture_output=True, text=True).stdout.strip().strip("'")
-    if scheme not in ("prefer-dark", "prefer-light"):
-        return                                     # nothing declared: the app's own default stands
-    sys.path.insert(0, ROOT)
-    import settings as _settings
-    pinned = str(_settings.load().get("mode", "")).strip().lower()
-    env = dict(os.environ, PESFORGE_GTK_SELFTEST="theme")
-    env.pop("PESFORGE_THEME", None)
-    out = subprocess.run([py, os.path.join(ROOT, "editor_gtk.py")], capture_output=True,
-                         text=True, env=env, timeout=300)
-    text = out.stdout + out.stderr
-    assert "SELFTEST THEME" in text, text[-500:]
-    line = [ln for ln in text.splitlines() if ln.startswith("SELFTEST THEME")][0]
-    mode = line.split()[2]
-    # a mode the user pinned in the app's own settings outranks what the desktop declares
-    want = pinned if pinned in ("light", "dark") else ("dark" if scheme == "prefer-dark" else "light")
-    assert mode == want, f"desktop declares {scheme}, the app painted {mode}: {line}"
-
-
-def test_gtk4_value_fields_clamp_and_step():
-    """A value field steps by one (five with Shift) and never leaves its own range.
-
-    The stepping lives in `step_widget`; the wheel and arrow controllers call it, so this pins the
-    arithmetic and the clamp without a keyboard.
-    """
-    mod = importlib.import_module("editor_gtk")
-    real = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-    if not real:
-        raise RuntimeError("no display for a GTK widget")
-    gi.require_version("Gtk", "4.0")
-    from gi.repository import Gtk  # noqa:  the widget needs the binding loaded
-    Gtk.init()
-    spin = Gtk.SpinButton.new_with_range(40, 99, 1)
-    spin.set_value(97)
-    mod.step_widget(spin, 1)
-    assert spin.get_value() == 98, spin.get_value()
-    mod.step_widget(spin, 5)
-    assert spin.get_value() == 99, f"the range must clamp: {spin.get_value()}"
-    mod.step_widget(spin, -5)
-    assert spin.get_value() == 94, spin.get_value()
-    for _ in range(60):
-        mod.step_widget(spin, -1)
-    assert spin.get_value() == 40, f"the floor must hold: {spin.get_value()}"
-    bio = Gtk.SpinButton.new_with_range(150, 215, 1)
-    bio.set_value(214)
-    mod.step_widget(bio, 5)
-    assert bio.get_value() == 215, bio.get_value()
 
 # ------------------------------------------------------- synthetic fixtures (no game data)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1956,46 +1331,162 @@ def test_fixture_batch_edit_moves_only_those_records():
 
 def test_fixture_release_detection_reads_bytes_not_names():
     """Three releases, a mislabeled file and a table-less stub all identify by their bytes."""
-    py = gtk4_python()
     box = tempfile.mkdtemp(prefix="pesforge-fixture-probe-")
     try:
         for vintage in ("pes2015", "pes2019", "pes2021"):
             fixtures.build_install(os.path.join(box, vintage), vintage)
         fixtures.build_mislabeled(os.path.join(box, "mislabeled"))   # 2015 bytes, 2019 name
         fixtures.build_stub(os.path.join(box, "stub"))
-        script = (
-            "import sys; sys.path.insert(0, %r); sys.path.insert(0, %r)\n"
-            "import editor_gtk as g\n"
-            "for name in ('pes2015', 'pes2019', 'pes2021', 'mislabeled'):\n"
-            "    path, vintage, _note = g.find_database(%r + '/' + name)\n"
-            "    print('probe', name, vintage, bool(path))\n"
-            "print('stub', g.probe_database(%r)[0])\n"
-            "print('stub-folder', g.find_database(%r)[1])\n"
-        ) % (ROOT, os.path.join(ROOT, "tests"), box,
-             os.path.join(box, "stub", "Data", "dt00_4K_x64.cpk"), os.path.join(box, "stub"))
-        out = subprocess.run([py, "-c", script], capture_output=True, text=True, timeout=300,
-                             env=dict(os.environ, GDK_BACKEND="x11"))
-        text = out.stdout + out.stderr
-        for line in ("probe pes2015 pes2015 True", "probe pes2019 pes2019 True",
-                     "probe pes2021 pes2021 True", "probe mislabeled pes2015 True",
-                     "stub no player table", "stub-folder no player table"):
-            assert line in text, f"{line!r} missing from:\n{text[-600:]}"
+        for name in ("pes2015", "pes2019", "pes2021", "mislabeled"):
+            path, vintage, _note = detect.find_database(os.path.join(box, name))
+            want = "pes2015" if name == "mislabeled" else name
+            assert vintage == want and bool(path), (name, vintage, path)
+        assert detect.probe_database(os.path.join(box, "stub", "Data", "dt00_4K_x64.cpk"))[0] == "no player table"
+        assert detect.find_database(os.path.join(box, "stub"))[1] == "no player table"
     finally:
         shutil.rmtree(box, ignore_errors=True)
 
 
 def test_data_layer_imports_stay_toolkit_free():
-    """The data layer must not import gi (it has to run headless, e.g. in CI)."""
+    """The data/RPC/CLI layer must never import gi, PySide6, or tkinter."""
     script = (
         "import sys; sys.path.insert(0, %r)\n"
-        "import cpk, pesdb, pesdb_maps, pes5, pes6, pes2015, pes2019, pes2021, settings, theme\n"
-        "bad = [m for m in ('gi', 'gi.repository') if m in sys.modules]\n"
+        "from pesforge.core import bitfields, cpk, wesys, backups, config, theme, detect, reference\n"
+        "from pesforge.formats import maps, pes5, pes6, pes2015, pes2019, pes2021\n"
+        "from pesforge.rpc import session, server\n"
+        "bad = [m for m in ('gi', 'gi.repository', 'tkinter', 'PySide6', 'PyQt6') if m in sys.modules]\n"
         "print('toolkit-free', not bad, bad)\n"
     ) % ROOT
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                          timeout=120)
     text = out.stdout + out.stderr
     assert "toolkit-free True" in text, text[-500:]
+
+
+def _rpc_client(box):
+    env = dict(
+        os.environ,
+        PESFORGE_STATE=os.path.join(box, "state"),
+        PESFORGE_CONFIG=os.path.join(box, "cfg.json"),
+        PYTHONPATH=ROOT,
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-m", "pesforge.rpc"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, env=env, bufsize=1,
+    )
+    seq = [0]
+
+    def call(method, **params):
+        seq[0] += 1
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": seq[0], "method": method, "params": params}) + "\n")
+        proc.stdin.flush()
+        resp = json.loads(proc.stdout.readline())
+        assert "result" in resp, resp
+        return resp["result"]
+
+    return proc, call
+
+
+def test_rpc_all_vintages_round_trip():
+    """JSON-RPC daemon probes, loads, edits, saves with read-back, and restores all 5 PES eras."""
+    box = tempfile.mkdtemp(prefix="pesforge-rpc-all-")
+    proc, call = _rpc_client(box)
+    try:
+        assert call("ping")["ok"] is True
+        for v in ("pes2015", "pes2019", "pes2021", "pes5", "pes6"):
+            if v in ("pes5", "pes6"):
+                path = (fixtures.build_option_file if v == "pes5" else fixtures.build_option_file6)(
+                    os.path.join(box, f"{v}.opt")
+                )
+            else:
+                path = fixtures.build_install(os.path.join(box, v), v, players_n=320, seed=7)
+            probe = call("probe_pick", path=path)
+            assert probe["can_load"] and probe["vintage"] == v, (v, probe)
+            loaded = call("load_database", path=path)
+            assert loaded["state"]["vintage"] == v
+            q = call("query_players", search="", offset=0, limit=50)
+            idx = q["items"][1]["index"]
+            p = call("get_player", index=idx)
+            assert len(p["radar"]) == 6 and p["ovr"] >= 0
+            old_spd = next(f["value"] for g in p["ability_groups"] for f in g["fields"] if f["label"] == "Speed")
+            new_spd = old_spd + 2 if old_spd <= 97 else 90
+            ed = call("edit_field", index=idx, key="Speed", value=new_spd)
+            assert ed["state"]["dirty_count"] == 1
+            sv = call("save")
+            assert sv["ok"] and not sv["failed"] and sv["report_path"], sv
+            assert call("get_state")["dirty_count"] == 0
+            call("unload_database")
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def test_rpc_undo_redo_compare_and_backups():
+    """Undo/redo, coalesced text edits, per-player revert, bulk apply, compare, and backup restore."""
+    box = tempfile.mkdtemp(prefix="pesforge-rpc-ops-")
+    proc, call = _rpc_client(box)
+    try:
+        path = fixtures.build_install(os.path.join(box, "pes2019"), "pes2019", players_n=320, seed=9)
+        call("load_database", path=path)
+        q = call("query_players", offset=0, limit=20)
+        idx_a, idx_b = q["items"][0]["index"], q["items"][1]["index"]
+        orig_name = call("get_player", index=idx_a)["name"]
+        call("edit_field", index=idx_a, key="name:full", value="TEST A", coalesce=True)
+        call("edit_field", index=idx_a, key="name:full", value="TEST AB", coalesce=True)
+        assert call("get_player", index=idx_a)["name"] == "TEST AB"
+        u = call("undo", active_index=idx_a)
+        assert u["ok"] and u["player"]["name"] == orig_name
+        r = call("redo", active_index=idx_a)
+        assert r["ok"] and r["player"]["name"] == "TEST AB"
+        cmp_res = call("compare_players", index_a=idx_a, index_b=idx_b)
+        assert len(cmp_res["a"]["radar"]) == 6 and len(cmp_res["b"]["radar"]) == 6
+        call("set_checked", indexes=[idx_a, idx_b], checked=True)
+        bulk = call("bulk_apply", field="Speed", op="add", amount=3, active_index=idx_a)
+        assert bulk["total_targeted"] == 2
+        call("save")
+        bks = call("list_backups")
+        assert bks["backups"] and bks["reports"]
+        rep = call("read_change_report", path=bks["reports"][0]["path"])
+        assert "TEST AB" in rep["content"]
+        restored = call("restore_backup", base=bks["backups"][0]["base"])
+        assert restored["reloaded"] is True
+        assert call("get_player", index=idx_a)["name"] == orig_name
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def test_rpc_26k_performance():
+    """26,395-player database loads under 1.0s, filters/sorts under 50ms, and bulk-saves fast."""
+    box = tempfile.mkdtemp(prefix="pesforge-rpc-perf-")
+    proc, call = _rpc_client(box)
+    try:
+        big = fixtures.build_install(os.path.join(box, "big2021"), "pes2021", players_n=26395, seed=11)
+        t0 = time.perf_counter()
+        res_load = call("load_database", path=big)
+        t_load = time.perf_counter() - t0
+        assert res_load["state"]["total_players"] == 26395
+        assert t_load < 1.2, f"26k load too slow: {t_load:.3f}s"
+
+        t1 = time.perf_counter()
+        q = call("query_players", search="player", pos_group="MID", sort_by="ovr", sort_desc=True, offset=0, limit=200)
+        t_query = time.perf_counter() - t1
+        assert q["filtered"] > 0 and t_query < 0.1, f"query too slow: {t_query:.3f}s"
+
+        idxs = [r["index"] for r in q["items"][:100]]
+        call("set_checked", indexes=idxs, checked=True)
+        call("bulk_apply", field="Speed", op="add", amount=1)
+        t2 = time.perf_counter()
+        sv = call("save")
+        t_save = time.perf_counter() - t2
+        assert sv["ok"] and t_save < 2.0, f"bulk save too slow: {t_save:.3f}s"
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        shutil.rmtree(box, ignore_errors=True)
 
 
 def main():

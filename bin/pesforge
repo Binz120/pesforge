@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -eu
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+bin="$here/desktop/src-tauri/target/release/pesforge"
+
+export PESFORGE_HOME="$here"
+
+if [ "${1:-}" = "--cli" ]; then
+  shift
+  exec "$here/bin/pesforge-cli" "$@"
+fi
+
+if [ "${1:-}" = "--dev" ]; then
+  shift
+  cd "$here/desktop"
+  exec npx tauri dev "$@"
+fi
+
+if [ -x "$bin" ]; then
+  exec "$bin" "$@"
+fi
+
+echo "pesforge release binary not built yet; starting Tauri dev mode..." >&2
+cd "$here/desktop"
+exec npx tauri dev "$@"

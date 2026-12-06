@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+:root {
+  --pf-bg: #110e0b;
+  --pf-panel: #1a1511;
+  --pf-panel2: #241d17;
+  --pf-elevated: #2e251d;
+  --pf-line: #36291e;
+  --pf-line_soft: #261e17;
+  --pf-line_strong: #513e2e;
+  --pf-hover: #30271f;
+  --pf-sel: #493521;
+  --pf-ink: #1a120a;
+  --pf-fg: #f5ece0;
+  --pf-dim: #ab937c;
+  --pf-hint: #96816c;
+  --pf-accent: #f0a63f;
+  --pf-accent_text: #f0a63f;
+  --pf-accent_hi: #f5be70;
+  --pf-accent_lo: #a97630;
+  --pf-green: #6fd68a;
+  --pf-magenta: #dd6f9f;
+  --pf-warn: #e56363;
+  --pf-dirty: #48351f;
+  --pf-bar: #372d25;
+  --pf-bar_low: #785627;
+  --pf-ghost: #837568;
+  --pf-focus: #f0a63f;
+  --pf-tier0: #ab937c;
+  --pf-tier1: #e5a93c;
+  --pf-tier2: #6fd68a;
+  --pf-tier3: #f0a63f;
+  --pf-tier0_bg: #362c24;
+  --pf-tier1_bg: #45331d;
+  --pf-tier2_bg: #2f3b2b;
+  --pf-tier3_bg: #4a371f;
+  --pf-pos_gk: #eab308;
+  --pf-pos_def: #60a5fa;
+  --pf-pos_mid: #4ade80;
+  --pf-pos_fwd: #f87171;
+  --pf-font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, sans-serif;
+  --pf-font-display: "Space Grotesk Variable", "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --pf-font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--pf-bg);
+  color: var(--pf-fg);
+  font-family: var(--pf-font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.font-display {
+  font-family: var(--pf-font-display);
+}
+
+.font-mono,
+kbd,
+code {
+  font-family: var(--pf-font-mono);
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--pf-line_strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--pf-dim);
+}
+
+/* Clean custom number inputs without ugly native spinners */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Custom sleek selects so Linux WebKitGTK does not paint light native GTK controls */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ab937c' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  padding-right: 1.6rem !important;
+}
+
+select option {
+  background-color: var(--pf-panel);
+  color: var(--pf-fg);
+}

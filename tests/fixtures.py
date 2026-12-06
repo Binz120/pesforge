@@ -29,12 +29,9 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-import pes2015
-import pes2019
-import pes2021
-import pes5
-import pes6
-import pesdb
+from pesforge.formats import pes2015, pes2019, pes2021, pes5, pes6
+
+pesdb = pes2021
 
 LEAD = 0x800                 # 2048: the lead block in front of every payload
 TOC_OFF = 0x400              # where the `TOC ` block sits in a fixture

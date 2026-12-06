@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg-plate" x1="56" y1="40" x2="456" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2a2119"/>
+      <stop offset="52%" stop-color="#17120e"/>
+      <stop offset="100%" stop-color="#0c0907"/>
+    </linearGradient>
+    <radialGradient id="top-glow" cx="50%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#f5be70" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f0a63f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-gold" x1="72" y1="48" x2="440" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fad9a0" stop-opacity="0.90"/>
+      <stop offset="50%" stop-color="#e59b32" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#704a16" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="gold-bright" x1="150" y1="110" x2="362" y2="402" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffe5b4"/>
+      <stop offset="45%" stop-color="#f2a83b"/>
+      <stop offset="100%" stop-color="#c27414"/>
+    </linearGradient>
+    <linearGradient id="ivory-steel" x1="160" y1="120" x2="340" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fcf7ef"/>
+      <stop offset="70%" stop-color="#e7d9c8"/>
+      <stop offset="100%" stop-color="#c4b099"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg-plate)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#top-glow)"/>
+  <rect x="29" y="29" width="454" height="454" rx="107" stroke="url(#rim-gold)" stroke-width="4.5"/>
+
+  <!-- Outer Tactical Hexagon Perimeter -->
+  <polygon
+    points="256.00,78.00 410.15,167.00 410.15,345.00 256.00,434.00 101.85,345.00 101.85,167.00"
+    stroke="url(#gold-bright)"
+    stroke-opacity="0.34"
+    stroke-width="5.5"
+    stroke-linejoin="round"
+  />
+
+  <!-- Left Wing (Ivory Steel) -->
+  <polygon
+    points="247,114 138,177 138,335 247,398 247,348 182,310.5 182,201.5 247,164"
+    fill="url(#ivory-steel)"
+  />
+
+  <!-- Top-Right Wing (Bright Amber Gold) -->
+  <polygon
+    points="265,114 374,177 374,262.1 330,287.5 330,201.5 265,164"
+    fill="url(#gold-bright)"
+  />
+
+  <!-- Bottom-Right Wing (Bronze Forge Facet, exact 23px parallel channel) -->
+  <polygon
+    points="374,285.1 374,335 265,398 265,348"
+    fill="url(#gold-bright)"
+    fill-opacity="0.72"
+  />
+
+  <!-- Center Isometric Hexagon Core -->
+  <polygon points="256.00,210.00 295.84,233.00 295.84,279.00 256.00,302.00 216.16,279.00 216.16,233.00" fill="url(#gold-bright)"/>
+  <polygon points="256.00,235.00 274.19,245.50 274.19,266.50 256.00,277.00 237.81,266.50 237.81,245.50" fill="#17120e"/>
+</svg>

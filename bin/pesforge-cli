@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m pesforge.cli.main "$@"
