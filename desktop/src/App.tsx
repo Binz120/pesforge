@@ -9,6 +9,7 @@ import type {
   PlayerListItem,
 } from "./types";
 import { Header } from "./components/Header";
+import { ActivityRail } from "./components/ActivityRail";
 import { WelcomeHub } from "./components/WelcomeHub";
 import { RosterPane } from "./components/RosterPane";
 import { EditorPane } from "./components/EditorPane";
@@ -404,52 +405,64 @@ export const App: React.FC = () => {
     >
       <Header
         state={state}
-        themeState={themeState}
+        saving={saving}
         onOpenImport={() => setImportModalOpen(true)}
         onUnload={() => handleUnload(false)}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onSave={handleSave}
         onOpenCommandPalette={() => setCommandOpen(true)}
-        onOpenBackups={() => setBackupsOpen(true)}
-        onOpenCompare={() => setCompareOpen(true)}
-        onUpdateConfig={handleUpdateConfig}
       />
 
-      {!state.loaded ? (
-        <WelcomeHub onLoaded={loadDatabase} />
-      ) : (
-        <main className="flex-1 flex flex-col lg:flex-row gap-3 p-3 overflow-hidden min-h-0">
-          <div className="w-full lg:w-[370px] xl:w-[400px] h-[240px] lg:h-full shrink-0">
-            <RosterPane
-              items={items}
-              total={total}
-              filtered={filtered}
-              checkedCount={state.checked_count}
-              selectedIndex={selectedIndex}
-              search={search}
-              posGroup={posGroup}
-              editedOnly={editedOnly}
-              sortBy={sortBy}
-              sortDesc={sortDesc}
-              searchInputRef={searchInputRef}
-              onSearchChange={setSearch}
-              onPosGroupChange={setPosGroup}
-              onEditedOnlyChange={setEditedOnly}
-              onSortChange={handleSortChange}
-              onSelectPlayer={selectPlayer}
-              onToggleCheck={handleToggleCheck}
-              onCheckAllFiltered={handleCheckFiltered}
-            />
-          </div>
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <ActivityRail
+          loaded={state.loaded}
+          themeState={themeState}
+          onOpenImport={() => setImportModalOpen(true)}
+          onOpenCompare={() => setCompareOpen(true)}
+          onOpenBackups={() => setBackupsOpen(true)}
+          onOpenCommandPalette={() => setCommandOpen(true)}
+          onUpdateConfig={handleUpdateConfig}
+        />
 
-          <EditorPane
-            player={player}
-            onEditField={handleEditField}
-            onRevertField={handleRevertField}
-            onRevertPlayer={handleRevertPlayer}
-          />
-        </main>
-      )}
+        {!state.loaded ? (
+          <div className="flex-1 overflow-y-auto">
+            <WelcomeHub onLoaded={loadDatabase} />
+          </div>
+        ) : (
+          <main className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
+            <div className="w-full lg:w-[330px] xl:w-[360px] h-[240px] lg:h-full shrink-0">
+              <RosterPane
+                items={items}
+                total={total}
+                filtered={filtered}
+                checkedCount={state.checked_count}
+                selectedIndex={selectedIndex}
+                search={search}
+                posGroup={posGroup}
+                editedOnly={editedOnly}
+                sortBy={sortBy}
+                sortDesc={sortDesc}
+                searchInputRef={searchInputRef}
+                onSearchChange={setSearch}
+                onPosGroupChange={setPosGroup}
+                onEditedOnlyChange={setEditedOnly}
+                onSortChange={handleSortChange}
+                onSelectPlayer={selectPlayer}
+                onToggleCheck={handleToggleCheck}
+                onCheckAllFiltered={handleCheckFiltered}
+              />
+            </div>
+
+            <EditorPane
+              player={player}
+              onEditField={handleEditField}
+              onRevertField={handleRevertField}
+              onRevertPlayer={handleRevertPlayer}
+            />
+          </main>
+        )}
+      </div>
 
       {state.loaded && (
         <BatchBar

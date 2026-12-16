@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 BASE = {
+    "forge": {
+        "bg": "#0b1117", "panel": "#101820", "panel2": "#151f2b", "fg": "#f4f7fa",
+        "dim": "#8b9cb0", "accent": "#ceac7c", "green": "#5ee0a0", "magenta": "#dd6f9f",
+        "warn": "#e56363", "line": "#1e2c3a",
+    },
     "amber": {
         "bg": "#110e0b", "panel": "#1a1511", "panel2": "#241d17", "fg": "#f5ece0",
         "dim": "#ab937c", "accent": "#f0a63f", "green": "#6fd68a", "magenta": "#dd6f9f",
@@ -26,6 +31,11 @@ BASE = {
 }
 
 LIGHT = {
+    "forge": {
+        "bg": "#f4f6f9", "panel": "#ffffff", "panel2": "#e9eef4", "fg": "#0f1722",
+        "dim": "#526377", "accent": "#8f6b35", "green": "#1d7a4c", "magenta": "#a03a72",
+        "warn": "#b8382c", "line": "#d3dce6",
+    },
     "amber": {
         "bg": "#f6f3ee", "panel": "#fffefc", "panel2": "#ece5da", "fg": "#281e14",
         "dim": "#6a5d4e", "accent": "#b07219", "green": "#2b874a", "magenta": "#a03a72",
@@ -34,7 +44,7 @@ LIGHT = {
 }
 
 LIGHT_TINT = 0.13
-CHOICES = (("amber", "Amber"), ("crimson", "Crimson"), ("ice", "Ice"), ("pitch", "Pitch"))
+CHOICES = (("forge", "Forge"), ("amber", "Amber"), ("crimson", "Crimson"), ("ice", "Ice"), ("pitch", "Pitch"))
 DEFAULT = CHOICES[0][0]
 WHITE, BLACK = "#ffffff", "#000000"
 
