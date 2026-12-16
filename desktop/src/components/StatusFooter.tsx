@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import { AlertTriangle, Save, RotateCcw, Loader2, X } from "lucide-react";
+import { AlertTriangle, RotateCcw, X } from "lucide-react";
 import type { AppState } from "../types";
 
 interface StatusFooterProps {
   state: AppState;
   statusMessage: string;
   saving: boolean;
-  onSave: () => void;
   onRevertAll: () => void;
 }
 
@@ -14,7 +13,6 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
   state,
   statusMessage,
   saving,
-  onSave,
   onRevertAll,
 }) => {
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -76,17 +74,13 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
           {statusMessage}
         </div>
 
-        <button
-          onClick={onSave}
-          disabled={!state.loaded || state.dirty_count === 0 || saving}
-          className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-35 cursor-pointer disabled:cursor-default hover:bg-[var(--pf-hover)] shrink-0"
-          style={{
-            color: state.dirty_count > 0 ? "var(--pf-accent_text)" : "var(--pf-dim)",
-          }}
-        >
-          {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-          Save (Ctrl+S)
-        </button>
+        <div className="flex items-center gap-2 font-mono text-[10px] shrink-0" style={{ color: "var(--pf-hint)" }}>
+          {state.loaded && state.dirty_count > 0 ? (
+            <span style={{ color: "var(--pf-accent_text)" }}>Ctrl+S to save</span>
+          ) : (
+            <span>Ready</span>
+          )}
+        </div>
       </footer>
     </div>
   );

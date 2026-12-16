@@ -417,6 +417,10 @@ export const App: React.FC = () => {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <ActivityRail
           loaded={state.loaded}
+          checkedCount={state.checked_count}
+          compareOpen={compareOpen}
+          backupsOpen={backupsOpen}
+          importOpen={importModalOpen}
           themeState={themeState}
           onOpenImport={() => setImportModalOpen(true)}
           onOpenCompare={() => setCompareOpen(true)}
@@ -477,7 +481,6 @@ export const App: React.FC = () => {
         state={state}
         statusMessage={statusMessage}
         saving={saving}
-        onSave={handleSave}
         onRevertAll={handleRevertAll}
       />
 

@@ -14,6 +14,10 @@ import type { ConfigAndTheme } from "../types";
 
 interface ActivityRailProps {
   loaded: boolean;
+  checkedCount: number;
+  compareOpen: boolean;
+  backupsOpen: boolean;
+  importOpen: boolean;
   themeState: ConfigAndTheme | null;
   onOpenImport: () => void;
   onOpenCompare: () => void;
@@ -32,6 +36,10 @@ const PALETTE_SWATCH: Record<string, string> = {
 
 export const ActivityRail: React.FC<ActivityRailProps> = ({
   loaded,
+  checkedCount,
+  compareOpen,
+  backupsOpen,
+  importOpen,
   themeState,
   onOpenImport,
   onOpenCompare,
@@ -70,19 +78,31 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         <div
           className="relative flex w-full items-center justify-center py-2"
           style={{
-            backgroundColor: "var(--pf-sel)",
-            borderLeft: "2px solid var(--pf-accent)",
-            color: "var(--pf-accent_text)",
+            backgroundColor: !compareOpen && !backupsOpen && !importOpen ? "var(--pf-sel)" : "transparent",
+            borderLeft: !compareOpen && !backupsOpen && !importOpen ? "2px solid var(--pf-accent)" : "2px solid transparent",
+            color: !compareOpen && !backupsOpen && !importOpen ? "var(--pf-accent_text)" : "var(--pf-dim)",
           }}
-          title="Roster & Player Inspector"
+          title={checkedCount > 0 ? `Roster & Player Inspector (${checkedCount} ticked for batch edit)` : "Roster & Player Inspector"}
         >
           <Users className="h-[18px] w-[18px]" />
+          {checkedCount > 0 && (
+            <span
+              className="absolute right-1.5 top-1 rounded-full px-1 text-[9px] font-mono font-bold leading-tight"
+              style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-ink)" }}
+            >
+              {checkedCount}
+            </span>
+          )}
         </div>
 
         <button
           onClick={onOpenImport}
           className="flex w-full items-center justify-center py-2 transition-colors hover:bg-[var(--pf-hover)] cursor-pointer"
-          style={{ color: "var(--pf-dim)" }}
+          style={{
+            color: importOpen ? "var(--pf-accent_text)" : "var(--pf-dim)",
+            backgroundColor: importOpen ? "var(--pf-sel)" : "transparent",
+            borderLeft: importOpen ? "2px solid var(--pf-accent)" : "2px solid transparent",
+          }}
           title="Open / Switch Database (Ctrl+O)"
           aria-label="Open database"
         >
@@ -94,7 +114,11 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
             <button
               onClick={onOpenCompare}
               className="flex w-full items-center justify-center py-2 transition-colors hover:bg-[var(--pf-hover)] cursor-pointer"
-              style={{ color: "var(--pf-dim)" }}
+              style={{
+                color: compareOpen ? "var(--pf-accent_text)" : "var(--pf-dim)",
+                backgroundColor: compareOpen ? "var(--pf-sel)" : "transparent",
+                borderLeft: compareOpen ? "2px solid var(--pf-accent)" : "2px solid transparent",
+              }}
               title="Compare Players Side-by-Side"
               aria-label="Compare players"
             >
@@ -116,7 +140,11 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         <button
           onClick={onOpenBackups}
           className="flex w-full items-center justify-center py-2 transition-colors hover:bg-[var(--pf-hover)] cursor-pointer"
-          style={{ color: "var(--pf-dim)" }}
+          style={{
+            color: backupsOpen ? "var(--pf-accent_text)" : "var(--pf-dim)",
+            backgroundColor: backupsOpen ? "var(--pf-sel)" : "transparent",
+            borderLeft: backupsOpen ? "2px solid var(--pf-accent)" : "2px solid transparent",
+          }}
           title="Backups & Restore"
           aria-label="Backups"
         >

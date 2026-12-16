@@ -437,6 +437,16 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
       });
     }
   }
+  for (const s of [...player.com_styles, ...player.skills]) {
+    if (s.edited) {
+      pendingEdits.push({
+        key: s.key,
+        label: s.label,
+        from: s.active ? "Off" : "On",
+        to: s.active ? "On" : "Off",
+      });
+    }
+  }
 
   return (
     <div className="flex flex-1 min-w-0 h-full overflow-hidden" style={{ backgroundColor: "var(--pf-bg)" }}>

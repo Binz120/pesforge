@@ -137,7 +137,7 @@ export const WelcomeHub: React.FC<WelcomeHubProps> = ({
 
   const content = (
     <div
-      className={`w-full ${modal ? "max-w-2xl" : "max-w-4xl"} rounded-2xl border p-6 shadow-2xl`}
+      className={`w-full ${modal ? "max-w-2xl" : "max-w-4xl"} rounded-md border p-6 shadow-2xl`}
       style={{
         backgroundColor: "var(--pf-panel)",
         borderColor: "var(--pf-line_strong)",
@@ -405,6 +405,38 @@ export const WelcomeHub: React.FC<WelcomeHubProps> = ({
           )}
         </div>
       </div>
+
+      {!modal && (
+        <div
+          className="mt-5 pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          style={{ borderColor: "var(--pf-line)", color: "var(--pf-hint)" }}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            {[
+              ["Ctrl+O", "Open"],
+              ["Ctrl+F", "Filter Roster"],
+              ["Ctrl+K", "Command Palette"],
+              ["Ctrl+S", "Save"],
+              ["↑ / ↓", "Scrub Stat"],
+            ].map(([key, label]) => (
+              <span key={key} className="flex items-center gap-1.5">
+                <kbd
+                  className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+                  style={{
+                    backgroundColor: "var(--pf-bg)",
+                    borderColor: "var(--pf-line_strong)",
+                    color: "var(--pf-dim)",
+                  }}
+                >
+                  {key}
+                </kbd>
+                <span>{label}</span>
+              </span>
+            ))}
+          </div>
+          <span className="font-mono text-[10px]">PES 5 · PES 6 · 2015 · 2019 · 2021 / FL</span>
+        </div>
+      )}
     </div>
   );
 
